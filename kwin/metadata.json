@@ -1,0 +1,8 @@
+{
+    "KPlugin": {
+        "Category": "Accessibility",
+        "Description": "Filters photosensitivity triggers (flashes, flicker) out of the screen before it is shown. Requires the FlashFilter app.",
+        "EnabledByDefault": true,
+        "Name": "FlashFilter"
+    }
+}

@@ -1,0 +1,9 @@
+[repository]
+name = "flashfilter"
+authors = ["FlashFilter"]
+
+[flashfilter]
+description = "Filters photosensitivity triggers out of the screen (requires the FlashFilter app)"
+authors = ["FlashFilter"]
+output = "hyprland/flashfilter.so"
+build = ["make -C hyprland"]

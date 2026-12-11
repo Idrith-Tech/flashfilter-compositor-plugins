@@ -1,0 +1,5 @@
+# Build outputs
+hyprland/flashfilter.so
+build/
+build-*/
+kwin/build/
