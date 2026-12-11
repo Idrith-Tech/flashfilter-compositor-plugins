@@ -31,5 +31,5 @@ kcoreaddons_add_plugin(flashfilter
     INSTALL_NAMESPACE "kwin/effects/plugins"
 )
 target_include_directories(flashfilter PRIVATE ../common)
-target_link_libraries(flashfilter PRIVATE KWin::kwin PkgConfig::HOOKDEPS)
+target_link_libraries(flashfilter PRIVATE KWin::kwin Qt6::DBus PkgConfig::HOOKDEPS)
 target_compile_options(flashfilter PRIVATE -Wall -Wextra)

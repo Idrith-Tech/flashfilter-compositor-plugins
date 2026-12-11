@@ -58,6 +58,10 @@ enum ff_msg_type {
 #define FF_DONE_HAS_RELEASE_FENCE 1u /* fd[0] is a sync_file; signals when `out` is written */
 #define FF_DONE_REPAINT 2u           /* render another frame even without new damage */
 
+/* CONFIG.flags and STATE.flags. These were padding before, always sent as 0,
+ * so each bit is chosen so that 0 means the old behaviour or the default. */
+#define FF_STATE_LEAVE_CAPTURES 1u /* leave screen recordings/screenshots unfiltered */
+
 struct ff_msg_header {
     uint32_t type; /* enum ff_msg_type */
     uint32_t size; /* sizeof the whole message, header included */
@@ -77,7 +81,7 @@ struct ff_msg_config {
     uint32_t version;
     uint32_t active; /* filter enabled: intercept frames */
     uint32_t n_modifiers;
-    uint32_t _pad;
+    uint32_t flags; /* FF_STATE_* */
     uint64_t modifiers[FF_HOOK_MAX_MODIFIERS]; /* importable for HELLO.fourcc */
 };
 
@@ -122,7 +126,7 @@ struct ff_msg_done {
 struct ff_msg_state {
     struct ff_msg_header hdr;
     uint32_t active;
-    uint32_t _pad;
+    uint32_t flags; /* FF_STATE_* */
 };
 
 #ifdef __cplusplus

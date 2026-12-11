@@ -11,8 +11,11 @@
 // in here, which keeps the per-compositor code (and its ABI exposure) small.
 //
 // Threading: everything runs on the compositor's render thread. `processFrame`
-// blocks that thread for one round trip to flashfilter (bounded by a timeout),
-// which is the point: the filtered frame is what gets presented *this* frame.
+// normally blocks that thread for one round trip to flashfilter, which is the
+// point: the filtered frame is what gets presented *this* frame. If flashfilter
+// is late, the frame waits once (bounded by a short timeout) and the following
+// frames show the last filtered frame without waiting, until it catches up or
+// is declared gone. So a slow filter never stalls the desktop repeatedly.
 
 #pragma once
 
@@ -34,6 +37,12 @@ struct OutputInfo {
 enum class FrameResult {
     Passthrough, // the framebuffer was left untouched
     Filtered,    // the framebuffer now holds the filtered frame
+};
+
+// Things the user should be told about, via the compositor's notifications.
+enum class Notice {
+    Stopped, // was filtering, and flashfilter crashed, quit or stopped responding
+    Resumed, // filtering again after a Stopped
 };
 
 class HookClient {
@@ -68,6 +77,16 @@ public:
     // (un)block direct scanout and schedule a full repaint.
     std::function<void(bool)> onActiveChanged;
 
+    // Fired when filtering stops unexpectedly and when it comes back. Not
+    // fired when the user turns the filter off, or for a clean quit (the app
+    // turns the filter off before it exits). May fire mid-frame: defer
+    // anything heavy to the compositor's idle loop.
+    std::function<void(Notice)> onNotice;
+
+    // The user asked for screen recordings and screenshots to show the
+    // original screen rather than the filtered one.
+    bool leaveCaptures() const { return m_leaveCaptures; }
+
     // The core of it. Requires: an EGL context current on the compositor's
     // display, and `targetFbo` holding the fully composited frame for
     // `output`. Copies it to flashfilter, waits for the filtered frame and
@@ -76,6 +95,12 @@ public:
     // for another frame even without new damage.
     FrameResult processFrame(const OutputInfo &output, unsigned targetFbo,
                              uint64_t presentTimeNs, bool *wantsRepaint);
+
+    // For a screen recording or screenshot of `output`: copy the output's
+    // latest filtered frame into `targetFbo` (scaled if the sizes differ)
+    // instead of filtering the same frame twice. Passthrough when there is no
+    // filtered frame to copy. Same GL requirements as `processFrame`.
+    FrameResult copyFilteredTo(const OutputInfo &output, unsigned targetFbo);
 
     // Drop an output's buffers (output unplugged / disabled).
     void removeOutput(const std::string &name);
@@ -89,6 +114,10 @@ public:
 private:
     void disconnect(const char *why);
     void setActive(bool active);
+    void notice(Notice n);
+    // `waitSeq` is the frame processFrame is blocking on (0 for none). A DONE
+    // for it fills the out-params; a DONE for a frame that was late finishes
+    // that frame instead.
     bool handleMessage(const uint8_t *buf, size_t len, int *fds, int nfds,
                        uint64_t waitSeq, bool *gotDone, uint32_t *doneStatus,
                        uint32_t *doneFlags);
@@ -100,7 +129,10 @@ private:
     bool m_lastReportedActive = false;
     uint64_t m_lastConnectAttemptNs = 0;
     uint64_t m_seq = 0;
-    int m_consecutiveTimeouts = 0;
+    bool m_leaveCaptures = false;
+    bool m_loggedCapture = false; // logged the first filtered capture
+    // A Stopped notice went out and no Resumed yet.
+    bool m_stoppedNoticed = false;
     std::unique_ptr<Impl> m_impl;
 };
 

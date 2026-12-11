@@ -128,6 +128,21 @@ void applyActive(bool active)
     }
 }
 
+// Tell the user their screen stopped (or started again) being filtered. Runs
+// from an idle callback, like applyActive.
+void showNotice(ff::Notice notice)
+{
+    if (notice == ff::Notice::Stopped) {
+        HyprlandAPI::addNotification(g_state->handle,
+                                     "FlashFilter stopped filtering your screen. It quit unexpectedly or stopped "
+                                     "responding; your screen is shown unfiltered until it is back.",
+                                     CHyprColor{1.0, 0.2, 0.2, 1.0}, 15000);
+    } else {
+        HyprlandAPI::addNotification(g_state->handle, "FlashFilter is filtering your screen again.",
+                                     CHyprColor{0.2, 0.8, 0.3, 1.0}, 5000);
+    }
+}
+
 class CFlashFilterPassElement : public IPassElement {
   public:
     std::vector<UP<IPassElement>> draw(Render::CRenderContext &ctx) override
@@ -200,6 +215,16 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle)
                 }
             },
             active ? reinterpret_cast<void *>(1) : nullptr);
+    };
+    g_state->client->onNotice = [](ff::Notice notice) {
+        wl_event_loop_add_idle(
+            g_pCompositor->m_wlEventLoop,
+            [](void *data) {
+                if (g_state) {
+                    showNotice(data != nullptr ? ff::Notice::Stopped : ff::Notice::Resumed);
+                }
+            },
+            notice == ff::Notice::Stopped ? reinterpret_cast<void *>(1) : nullptr);
     };
 
     auto &events = Event::bus()->m_events;

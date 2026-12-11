@@ -46,16 +46,21 @@ public:
 private:
     void tick();
     void syncNotifier();
+    void notify(ff::Notice notice);
 
     ff::HookClient m_client;
     QTimer m_reconnectTimer;
     std::unique_ptr<QSocketNotifier> m_notifier;
     int m_notifierFd = -1;
 
-    // Set in prePaintScreen for the view being painted: only an output's own
-    // primary view is filtered, not screencast/screenshot views of it (those
-    // would feed the same output's frames through the filter twice).
+    // Set in prePaintScreen for the view being painted. Only an output's own
+    // primary view goes through the filter. Other views of an output
+    // (screencasts, screenshots) get a copy of its latest filtered frame
+    // instead, since filtering the same frames twice would confuse the filter.
     bool m_filterThisView = false;
+    bool m_captureThisView = false;
+    // The desktop notification we last showed, so the next one replaces it.
+    uint m_notificationId = 0;
     std::chrono::nanoseconds m_presentationTime{0};
     bool m_wantsRepaint = false;
 };

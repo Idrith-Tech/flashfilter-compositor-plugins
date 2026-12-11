@@ -38,13 +38,15 @@ namespace {
 
 // Minimum gap between reconnect attempts while flashfilter is not running.
 constexpr uint64_t kReconnectIntervalNs = 1'000'000'000;
-// How long a frame waits for flashfilter before giving up on it. Generous on
-// purpose: this only bounds a hang, a healthy filter answers well inside one
-// refresh. Override with FF_HOOK_TIMEOUT_MS.
-constexpr int kDefaultTimeoutMs = 100;
-// This many timeouts in a row and the filter is treated as dead: disconnect and
-// pass frames through until it comes back (see README "failure policy").
-constexpr int kMaxConsecutiveTimeouts = 3;
+// How long a frame waits for flashfilter before it counts as late. A healthy
+// filter answers well inside one refresh. Only the first late frame waits this
+// long: while it is still outstanding, later frames show the last filtered
+// frame without waiting. Override with FF_HOOK_TIMEOUT_MS.
+constexpr int kDefaultTimeoutMs = 50;
+// A frame still unanswered after this long means flashfilter is stuck:
+// disconnect, show the desktop unfiltered, tell the user, and keep trying to
+// reconnect.
+constexpr uint64_t kGiveUpNs = 2'000'000'000;
 // The pixel format of both shared buffers. ARGB8888 is the one format every
 // GL driver can render to and the server imports as Bgra8Unorm (the same as the
 // nested compositor's scanout buffers).
@@ -182,6 +184,34 @@ struct Buffer {
     uint32_t stride = 0;
 };
 
+// An owned file descriptor, closed on destruction or reassignment.
+struct OwnedFd {
+    int fd = -1;
+    OwnedFd() = default;
+    OwnedFd(const OwnedFd &) = delete;
+    OwnedFd &operator=(const OwnedFd &) = delete;
+    OwnedFd &operator=(OwnedFd &&other) noexcept
+    {
+        reset(other.fd);
+        other.fd = -1;
+        return *this;
+    }
+    ~OwnedFd() { reset(-1); }
+    void reset(int newFd)
+    {
+        if (fd >= 0) {
+            close(fd);
+        }
+        fd = newFd;
+    }
+    int release()
+    {
+        const int f = fd;
+        fd = -1;
+        return f;
+    }
+};
+
 struct OutputState {
     uint64_t id = 0;
     int width = 0;
@@ -192,6 +222,13 @@ struct OutputState {
     Buffer out;
     bool announced = false; // OUTPUT sent for the current buffers
     bool broken = false;    // a GL error on this output: pass it through until resized
+    bool hasFiltered = false; // `out` holds a filtered frame
+    // A frame flashfilter didn't answer in time (0 for none), and since when.
+    uint64_t lateSeq = 0;
+    uint64_t lateSinceNs = 0;
+    // Release fence that came with the late frame's DONE: the GPU must wait on
+    // it before reading `out`.
+    OwnedFd lateFence;
 };
 
 // Saved GL state around our blits, restored afterwards so the compositor's own
@@ -648,7 +685,6 @@ bool HookClient::tryConnect()
     }
     m_fd = fd;
     m_configured = false;
-    m_consecutiveTimeouts = 0;
     logf("connected to flashfilter");
     return true;
 }
@@ -659,6 +695,9 @@ void HookClient::disconnect(const char *why)
         return;
     }
     logf("disconnected from flashfilter: %s", why);
+    // Filtering when the connection dropped: the app crashed or hung. A clean
+    // quit turns the filter off (STATE) before closing, so it isn't reported.
+    const bool wasFiltering = m_lastReportedActive;
     close(m_fd);
     m_fd = -1;
     m_configured = false;
@@ -666,8 +705,25 @@ void HookClient::disconnect(const char *why)
     // The server forgets our buffers with the connection; announce again later.
     for (auto &[name, o] : m_impl->outputs) {
         o.announced = false;
+        o.lateSeq = 0;
+        o.lateFence.reset(-1);
     }
     setActive(false);
+    if (wasFiltering) {
+        notice(Notice::Stopped);
+    }
+}
+
+void HookClient::notice(Notice n)
+{
+    const bool stopped = n == Notice::Stopped;
+    if (stopped == m_stoppedNoticed) {
+        return; // already said so
+    }
+    m_stoppedNoticed = stopped;
+    if (onNotice) {
+        onNotice(n);
+    }
 }
 
 bool HookClient::active() const
@@ -683,6 +739,9 @@ void HookClient::setActive(bool)
         logf("filter %s", now ? "active: intercepting frames" : "inactive: frames pass through");
         if (onActiveChanged) {
             onActiveChanged(now);
+        }
+        if (now) {
+            notice(Notice::Resumed);
         }
     }
 }
@@ -711,6 +770,7 @@ bool HookClient::handleMessage(const uint8_t *buf, size_t len, int *fds, int nfd
         m_impl->serverModifiers.assign(cfg.modifiers, cfg.modifiers + std::min(cfg.n_modifiers, FF_HOOK_MAX_MODIFIERS));
         m_configured = true;
         m_serverActive = cfg.active != 0;
+        m_leaveCaptures = (cfg.flags & FF_STATE_LEAVE_CAPTURES) != 0;
         setActive(m_serverActive);
         return true;
     }
@@ -722,6 +782,7 @@ bool HookClient::handleMessage(const uint8_t *buf, size_t len, int *fds, int nfd
         ff_msg_state st;
         std::memcpy(&st, buf, sizeof(st));
         m_serverActive = st.active != 0;
+        m_leaveCaptures = (st.flags & FF_STATE_LEAVE_CAPTURES) != 0;
         setActive(m_serverActive);
         return true;
     }
@@ -748,7 +809,21 @@ bool HookClient::handleMessage(const uint8_t *buf, size_t len, int *fds, int nfd
                 }
             }
         }
-        // Anything else is a DONE for a frame we already gave up on.
+        // The answer to a frame that was late: `out` now holds it.
+        for (auto &[name, o] : m_impl->outputs) {
+            if (o.id == done.output_id && o.lateSeq != 0 && o.lateSeq == done.seq) {
+                o.lateSeq = 0;
+                if (done.status == FF_DONE_FILTERED) {
+                    o.hasFiltered = true;
+                    if ((done.flags & FF_DONE_HAS_RELEASE_FENCE) && nfds > 0) {
+                        o.lateFence.reset(fds[0]);
+                        fds[0] = -1;
+                    }
+                }
+                break;
+            }
+        }
+        // Anything else is a DONE for an output that has since gone away.
         closeFds(fds, nfds);
         return true;
     }
@@ -779,6 +854,8 @@ void HookClient::dispatch()
         }
     }
 }
+
+static bool copyOut(HookClient::Impl &d, const OutputInfo &info, OutputState &o, unsigned targetFbo);
 
 FrameResult HookClient::processFrame(const OutputInfo &info, unsigned targetFbo, uint64_t presentTimeNs,
                                      bool *wantsRepaint)
@@ -846,6 +923,27 @@ FrameResult HookClient::processFrame(const OutputInfo &info, unsigned targetFbo,
 
     GlStateGuard guard(gl);
     while (gl.getError() != GL_NO_ERROR) {
+    }
+
+    // 0. A frame flashfilter hasn't answered yet: don't stall the compositor
+    // waiting on it again. Pick up its answer if it arrived; otherwise show
+    // the last filtered frame and keep frames coming so we notice when it does.
+    if (o.lateSeq != 0) {
+        dispatch();
+        if (m_fd < 0) {
+            return FrameResult::Passthrough;
+        }
+        if (o.lateSeq != 0) {
+            if (monotonicNs() - o.lateSinceNs >= kGiveUpNs) {
+                disconnect("not responding");
+                return FrameResult::Passthrough;
+            }
+            if (wantsRepaint) {
+                *wantsRepaint = true;
+            }
+            return copyOut(*m_impl, info, o, targetFbo) ? FrameResult::Filtered : FrameResult::Passthrough;
+        }
+        // It caught up: filter this frame as usual.
     }
 
     // 1. Composited frame -> `in`.
@@ -938,35 +1036,94 @@ FrameResult HookClient::processFrame(const OutputInfo &info, unsigned targetFbo,
     if (!gotDone) {
         // Late, not (yet) dead. Show the last filtered frame rather than the
         // unfiltered one: `out` still holds it, or is being overwritten by the
-        // late frame. Either way it is filtered content.
-        if (++m_consecutiveTimeouts >= kMaxConsecutiveTimeouts) {
-            disconnect("not responding");
+        // late frame. Either way it is filtered content. Following frames
+        // don't wait (step 0) until the answer arrives or we give up.
+        logf("frame %llu on %s is late (no answer after %d ms)", static_cast<unsigned long long>(seq),
+             info.name.c_str(), timeoutMs());
+        o.lateSeq = seq;
+        o.lateSinceNs = monotonicNs();
+        if (wantsRepaint) {
+            *wantsRepaint = true;
+        }
+        if (!o.hasFiltered) {
+            return FrameResult::Passthrough; // nothing filtered to show yet
+        }
+    } else {
+        if (wantsRepaint) {
+            *wantsRepaint = (flags & FF_DONE_REPAINT) != 0;
+        }
+        if (status != FF_DONE_FILTERED) {
             return FrameResult::Passthrough;
         }
-        logf("frame %llu on %s timed out after %d ms", static_cast<unsigned long long>(seq), info.name.c_str(),
-             timeoutMs());
-        status = FF_DONE_FILTERED;
-    } else {
-        m_consecutiveTimeouts = 0;
-    }
-    if (wantsRepaint) {
-        *wantsRepaint = (flags & FF_DONE_REPAINT) != 0;
-    }
-    if (status != FF_DONE_FILTERED) {
-        return FrameResult::Passthrough;
+        o.hasFiltered = true;
     }
 
     // 4. `out` -> the framebuffer the compositor presents.
-    gl.bindFramebuffer(GL_READ_FRAMEBUFFER, o.out.fbo);
-    gl.bindFramebuffer(GL_DRAW_FRAMEBUFFER, targetFbo);
-    gl.blitFramebuffer(0, 0, o.width, o.height, 0, 0, o.width, o.height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    if (const GLenum err = gl.getError(); err != GL_NO_ERROR) {
-        logf("copying the filtered frame back to %s failed (GL error 0x%x)", info.name.c_str(), err);
-        o.broken = true;
+    if (!copyOut(*m_impl, info, o, targetFbo)) {
         return FrameResult::Passthrough;
     }
     if (dump) {
         dumpFramebuffer(gl, targetFbo, o.width, o.height, dumpBase + "-out.ppm");
+    }
+    return FrameResult::Filtered;
+}
+
+// `out` -> `targetFbo`, scaled when the target is another size (a capture of
+// the output at a different resolution). With a GL context current.
+static bool copyOut(HookClient::Impl &d, const OutputInfo &info, OutputState &o, unsigned targetFbo)
+{
+    Gl &gl = d.gl;
+    if (o.lateFence.fd >= 0) {
+        // Make the GPU (not this thread) wait until flashfilter wrote `out`.
+        if (gl.createSync && gl.waitSync) {
+            const EGLint attribs[] = {EGL_SYNC_NATIVE_FENCE_FD_ANDROID, o.lateFence.fd, EGL_NONE};
+            EGLSyncKHR sync = gl.createSync(d.display, EGL_SYNC_NATIVE_FENCE_ANDROID, attribs);
+            if (sync != EGL_NO_SYNC_KHR) {
+                o.lateFence.release(); // EGL owns it now
+                gl.waitSync(d.display, sync, 0);
+                gl.destroySync(d.display, sync);
+            }
+        }
+        o.lateFence.reset(-1);
+    }
+    const bool scaled = info.width != o.width || info.height != o.height;
+    gl.bindFramebuffer(GL_READ_FRAMEBUFFER, o.out.fbo);
+    gl.bindFramebuffer(GL_DRAW_FRAMEBUFFER, targetFbo);
+    gl.blitFramebuffer(0, 0, o.width, o.height, 0, 0, info.width, info.height, GL_COLOR_BUFFER_BIT,
+                       scaled ? GL_LINEAR : GL_NEAREST);
+    if (const GLenum err = gl.getError(); err != GL_NO_ERROR) {
+        logf("copying the filtered frame to %s failed (GL error 0x%x)", info.name.c_str(), err);
+        if (!scaled) {
+            o.broken = true;
+        }
+        return false;
+    }
+    return true;
+}
+
+FrameResult HookClient::copyFilteredTo(const OutputInfo &info, unsigned targetFbo)
+{
+    if (!active() || m_leaveCaptures || info.width <= 0 || info.height <= 0) {
+        return FrameResult::Passthrough;
+    }
+    auto it = m_impl->outputs.find(info.name);
+    if (it == m_impl->outputs.end()) {
+        return FrameResult::Passthrough;
+    }
+    OutputState &o = it->second;
+    if (o.broken || !o.hasFiltered || o.glContext != eglGetCurrentContext()) {
+        return FrameResult::Passthrough;
+    }
+    GlStateGuard guard(m_impl->gl);
+    while (m_impl->gl.getError() != GL_NO_ERROR) {
+    }
+    if (!copyOut(*m_impl, info, o, targetFbo)) {
+        return FrameResult::Passthrough;
+    }
+    if (!m_loggedCapture) {
+        m_loggedCapture = true;
+        logf("filtered frame copied into a recording or screenshot of %s (%dx%d)", info.name.c_str(), info.width,
+             info.height);
     }
     return FrameResult::Filtered;
 }

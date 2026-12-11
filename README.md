@@ -57,13 +57,14 @@ stable plugin interface, so a plugin built for one version won't load in the
 next. Until you rebuild, your screen isn't filtered (on Plasma, FlashFilter
 falls back to its overlay).
 
-If FlashFilter isn't running, crashes or you aren't signed in, you see your
-normal, unfiltered desktop. That's on purpose: a filter that stops working
-shouldn't lock you out of your computer. When the app is running but slow,
-each frame waits up to 100 ms (`FF_HOOK_TIMEOUT_MS`) and a late frame shows
-the previous filtered frame, never an unfiltered one. After three late frames
-in a row the plugin assumes the app is gone, disconnects, and tries again
-every second.
+If FlashFilter isn't running, you see your normal, unfiltered desktop. A
+filter that stops working shouldn't lock you out of your computer. If it
+crashes or stops responding while filtering, the plugin shows a desktop
+notification saying your screen is no longer filtered, and another one once
+it's filtering again. FlashFilter restarts itself after a crash. If it's only
+slow, the desktop keeps running and shows the last filtered frame until it
+catches up; after 2 seconds without an answer the plugin gives up and
+reconnects.
 
 Fullscreen games and videos lose direct scanout while filtering is on, since
 direct scanout would send them to the monitor without passing through the

@@ -12,6 +12,10 @@
 #include <opengl/glframebuffer.h>
 #include <scene/scene.h>
 
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QSocketNotifier>
 
 namespace KWin
@@ -39,6 +43,12 @@ FlashFilterEffect::FlashFilterEffect()
         // filtered frame, and isActive() going false re-allows direct scanout.
         effects->addRepaintFull();
     };
+    m_client.onNotice = [this](ff::Notice notice) {
+        // May fire mid-frame: send it from the event loop instead.
+        QTimer::singleShot(0, this, [this, notice]() {
+            notify(notice);
+        });
+    };
 
     connect(&m_reconnectTimer, &QTimer::timeout, this, &FlashFilterEffect::tick);
     m_reconnectTimer.start(kReconnectInterval);
@@ -56,6 +66,38 @@ FlashFilterEffect::~FlashFilterEffect()
 bool FlashFilterEffect::supported()
 {
     return effects->isOpenGLCompositing();
+}
+
+// A desktop notification (org.freedesktop.Notifications), so the user knows
+// their screen stopped being filtered, and when it is again.
+void FlashFilterEffect::notify(ff::Notice notice)
+{
+    const bool stopped = notice == ff::Notice::Stopped;
+    const QString summary = stopped ? QStringLiteral("FlashFilter stopped filtering your screen")
+                                    : QStringLiteral("FlashFilter is filtering your screen again");
+    const QString body = stopped
+        ? QStringLiteral("FlashFilter quit unexpectedly or stopped responding. Your screen is shown unfiltered until it is back.")
+        : QString();
+    QVariantMap hints;
+    hints.insert(QStringLiteral("urgency"), QVariant::fromValue<uchar>(stopped ? 2 : 1));
+    hints.insert(QStringLiteral("desktop-entry"), QStringLiteral("ffctl"));
+
+    QDBusMessage msg = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.Notifications"),
+                                                      QStringLiteral("/org/freedesktop/Notifications"),
+                                                      QStringLiteral("org.freedesktop.Notifications"),
+                                                      QStringLiteral("Notify"));
+    // A critical notification stays up until dismissed or replaced; the
+    // "filtering again" one replaces it and goes away on its own.
+    msg << QStringLiteral("FlashFilter") << m_notificationId << QStringLiteral("ffctl") << summary << body
+        << QStringList() << hints << int(stopped ? 0 : 5000);
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        const QDBusPendingReply<uint> reply = *w;
+        if (reply.isValid()) {
+            m_notificationId = reply.value();
+        }
+        w->deleteLater();
+    });
 }
 
 void FlashFilterEffect::tick()
@@ -97,9 +139,11 @@ int FlashFilterEffect::requestedEffectChainPosition() const
 
 void FlashFilterEffect::prePaintScreen(ScreenPrePaintData &data)
 {
-    // Only the output's own primary view (a plain SceneView). Screencast views
-    // are FilteredSceneView subclasses; matching the exact class keeps them out.
+    // Only the output's own primary view (a plain SceneView) is filtered.
+    // Screencast views are FilteredSceneView subclasses; matching the exact
+    // class keeps them out, and paintScreen copies the filtered frame into them.
     m_filterThisView = data.view && qstrcmp(data.view->metaObject()->className(), "KWin::SceneView") == 0;
+    m_captureThisView = !m_filterThisView;
     if (m_filterThisView) {
         // Repaint everything, every frame: the filter's output can change
         // anywhere on screen, and the swapchain buffer we would otherwise
@@ -119,7 +163,18 @@ bool FlashFilterEffect::paintScreen(const RenderTarget &renderTarget, const Rend
         return false;
     }
     GLFramebuffer *fbo = renderTarget.framebuffer();
-    if (!m_filterThisView || !screen || !fbo || !m_client.active()) {
+    if (!screen || !fbo || !m_client.active()) {
+        return true;
+    }
+    if (!m_filterThisView) {
+        // A screencast or screenshot of the output: show what the monitor shows.
+        if (m_captureThisView) {
+            ff::OutputInfo info;
+            info.name = screen->name().toStdString();
+            info.width = fbo->size().width();
+            info.height = fbo->size().height();
+            m_client.copyFilteredTo(info, fbo->handle());
+        }
         return true;
     }
 
