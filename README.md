@@ -48,27 +48,35 @@ so there are no prebuilt downloads. The guides walk through it:
 - [KDE Plasma (KWin effect)](docs/install-kde-plasma.md)
 - [Hyprland (plugin, via hyprpm)](docs/install-hyprland.md)
 
-## Things worth knowing
+## Be aware
 
-The plugins filter the final image for each output, cursor included, since
-the KWin effect sits last in the effect chain and the Hyprland pass runs last.
-To make sure nothing skips the filter, direct scanout is off while filtering
-is on. That matters mostly for fullscreen games, which would otherwise go
-straight to the display. Hyprland's `render:direct_scanout` setting is put
-back the way you had it when filtering stops.
+A few things come with how the plugins work and won't change.
 
-KWin's screen recordings and screenshots are not filtered, since the effect
-only touches what goes to the monitor. Nobody has checked Hyprland's
-screencopy yet.
+Every Plasma or Hyprland update needs a rebuild. Neither compositor has a
+stable plugin interface, so a plugin built for one version won't load in the
+next. Until you rebuild, your screen isn't filtered (on Plasma, FlashFilter
+falls back to its overlay).
 
 If FlashFilter isn't running, crashes or you aren't signed in, you see your
-normal, unfiltered desktop. That's deliberate: a filter that stops working
+normal, unfiltered desktop. That's on purpose: a filter that stops working
 shouldn't lock you out of your computer. When the app is running but slow,
-each frame waits up to 100 ms (`FF_HOOK_TIMEOUT_MS`), and a frame that times
-out shows the previous filtered frame instead of an unfiltered one. Three
-timeouts in a row and the plugin assumes the app is gone, disconnects, and
-tries again every second. If you'd rather the screen go dark when that
-happens, `HookClient::processFrame` is where you'd change it.
+each frame waits up to 100 ms (`FF_HOOK_TIMEOUT_MS`) and a late frame shows
+the previous filtered frame, never an unfiltered one. After three late frames
+in a row the plugin assumes the app is gone, disconnects, and tries again
+every second.
+
+Fullscreen games and videos lose direct scanout while filtering is on, since
+direct scanout would send them to the monitor without passing through the
+filter. That can cost a little performance and battery. Hyprland's
+`render:direct_scanout` setting goes back to what you had when filtering
+stops.
+
+Every frame makes a round trip to the FlashFilter app before it's shown, so
+there is always a little added latency.
+
+Known problems and planned improvements, like HDR screens not being filtered
+yet, are tracked in the
+[issues](https://github.com/Idrith-Tech/flashfilter-compositor-plugins/issues).
 
 ## Debugging
 
@@ -76,7 +84,8 @@ The plugins log to the compositor's output or journal with a
 `[flashfilter-hook]` prefix. Set `FF_HOOK_DUMP_DIR` in the compositor's
 environment to dump every 60th frame (`FF_HOOK_DUMP_EVERY` changes that) as
 a pair of PPMs, what the compositor drew (`-in`) and what was shown (`-out`).
-They currently come out upside down.
+They currently come out upside down
+([#7](https://github.com/Idrith-Tech/flashfilter-compositor-plugins/issues/7)).
 
 ## Protocol changes
 
@@ -84,20 +93,6 @@ The messages are fixed-size, host-endian structs defined in
 `common/ff_hook_proto.h`, with file descriptors passed alongside as
 `SCM_RIGHTS`. The app rejects a plugin that announces a protocol version it
 doesn't know, so bump `FF_HOOK_PROTOCOL_VERSION` whenever a struct changes.
-
-## Known gaps
-
-- The app waits for its GPU work on the CPU before replying. Handing back a
-  sync_file would let the compositor's GPU do the waiting; the protocol
-  already has a flag for it (`FF_DONE_HAS_RELEASE_FENCE`).
-- HDR and other floating-point framebuffers can't go through
-  `glBlitFramebuffer` to 8-bit, so those outputs are logged and passed
-  through unfiltered for now.
-- The filter only runs when something on screen changes. If the screen goes
-  still in the middle of a flash, the last filtered frame stays up until the
-  next change.
-- Everything is allocated on the compositor's main GPU, so KWin setups that
-  render some monitors on a second GPU aren't handled.
 
 ## License
 
