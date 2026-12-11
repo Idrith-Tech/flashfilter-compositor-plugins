@@ -9,7 +9,7 @@
 //
 // While the filter is on, `isActive()` is true, which (via the default
 // `blocksDirectScanout()`) also keeps KWin from scanning a fullscreen window out
-// directly or moving windows onto overlay planes — both would bypass the filter.
+// directly or moving windows onto overlay planes. Both would bypass the filter.
 
 #pragma once
 

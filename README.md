@@ -40,71 +40,13 @@ sequenceDiagram
 allocation, the copies in and out) and `ff_hook_proto.h`, which defines the
 messages above. `kwin/` and `hyprland/` are thin wrappers around it.
 
-## KDE Plasma
+## Installing
 
-KWin has no stable plugin ABI, so the effect has to be built against the
-exact KWin version you're running. That also means rebuilding it after every
-Plasma update.
+Both plugins have to be built for the exact compositor version you're running,
+so there are no prebuilt downloads. The guides walk through it:
 
-Build dependencies, roughly (names drift between releases):
-
-```bash
-# Ubuntu / Debian
-sudo apt install build-essential cmake ninja-build pkg-config extra-cmake-modules \
-    kwin-dev qt6-base-dev qt6-declarative-dev libkf6coreaddons-dev \
-    libegl-dev libgbm-dev libdrm-dev
-# Fedora
-sudo dnf install gcc-c++ cmake ninja-build extra-cmake-modules kwin-devel \
-    qt6-qtbase-devel qt6-qtdeclarative-devel kf6-kcoreaddons-devel \
-    mesa-libEGL-devel mesa-libgbm-devel libdrm-devel
-# Arch
-sudo pacman -S --needed base-devel cmake ninja extra-cmake-modules kwin \
-    qt6-base qt6-declarative kcoreaddons mesa libdrm
-```
-
-Then:
-
-```bash
-cmake -S kwin -B build-kwin -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr
-cmake --build build-kwin
-sudo cmake --install build-kwin
-qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.loadEffect flashfilter
-```
-
-The last line loads it without logging out. It's on by default and shows up
-under System Settings → Desktop Effects → Accessibility. To remove it, run
-`sudo xargs rm < build-kwin/install_manifest.txt`.
-
-If you package this for a distro, pin the dependency to the exact `kwin`
-version you built against.
-
-## Hyprland
-
-Hyprland's plugin ABI changes with every release too. hyprpm deals with that
-for you by rebuilding on `hyprpm update`:
-
-```bash
-hyprpm update
-hyprpm add https://github.com/Idrith-Tech/flashfilter-compositor-plugins
-hyprpm enable flashfilter
-```
-
-To have it load at login on Hyprland 0.57 or later, put this in
-`~/.config/hypr/hyprland.lua`:
-
-```lua
-hl.on("hyprland.start", function ()
-  hl.exec_cmd("hyprpm reload -n")
-end)
-```
-
-On older versions it's `exec-once = hyprpm reload -n` in `hyprland.conf`. If
-you've enabled Hyprland's permission checks, hyprpm also needs
-`hl.permission("/usr/(bin|local/bin)/hyprpm", "plugin", "allow")`.
-
-You can also build it yourself with `make -C hyprland` and load
-`hyprland/flashfilter.so` with `hyprctl plugin load`, as long as you have
-Hyprland's headers installed.
+- [KDE Plasma (KWin effect)](docs/install-kde-plasma.md)
+- [Hyprland (plugin, via hyprpm)](docs/install-hyprland.md)
 
 ## Things worth knowing
 

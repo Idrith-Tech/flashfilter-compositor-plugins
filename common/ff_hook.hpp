@@ -7,7 +7,7 @@
 // compositor's framebuffer) and `out` (the filtered result, copied back in).
 // Everything GPU-side is raw EGL/GL resolved through eglGetProcAddress, so the
 // only thing a plugin has to provide is "the framebuffer that is about to be
-// presented, with the GL context current" — no compositor renderer types leak
+// presented, with the GL context current". No compositor renderer types leak
 // in here, which keeps the per-compositor code (and its ABI exposure) small.
 //
 // Threading: everything runs on the compositor's render thread. `processFrame`
@@ -50,7 +50,7 @@ public:
 
     // Try to (re)connect if disconnected. Cheap and rate-limited; call it from
     // a timer. Returns true once a connection is open (handshake may still be
-    // pending — wait for `active()`).
+    // pending; wait for `active()`).
     bool tryConnect();
 
     // The socket, for the compositor's event loop (-1 while disconnected). When

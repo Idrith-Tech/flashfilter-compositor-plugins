@@ -222,7 +222,7 @@ struct GlStateGuard {
 };
 
 // FF_HOOK_DUMP_DIR debugging: every FF_HOOK_DUMP_EVERY-th frame (default 60),
-// write the framebuffer as a PPM — before filtering ("in") and what will be
+// write the framebuffer as a PPM: before filtering ("in") and what will be
 // presented ("out"). This is the only way to see the hook's result on a
 // headless compositor.
 const char *dumpDir()
@@ -378,7 +378,7 @@ struct HookClient::Impl {
     bool gpuReady = false;
     bool gpuFailed = false;
     std::vector<uint64_t> serverModifiers;
-    std::vector<uint64_t> modifiers; // EGL-renderable ∩ server-importable
+    std::vector<uint64_t> modifiers; // both EGL-renderable and server-importable
     std::map<std::string, OutputState> outputs;
 
     ~Impl()
@@ -938,7 +938,7 @@ FrameResult HookClient::processFrame(const OutputInfo &info, unsigned targetFbo,
     if (!gotDone) {
         // Late, not (yet) dead. Show the last filtered frame rather than the
         // unfiltered one: `out` still holds it, or is being overwritten by the
-        // late frame — either way it is filtered content.
+        // late frame. Either way it is filtered content.
         if (++m_consecutiveTimeouts >= kMaxConsecutiveTimeouts) {
             disconnect("not responding");
             return FrameResult::Passthrough;
