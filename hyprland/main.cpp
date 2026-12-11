@@ -30,6 +30,7 @@
 
 #include <wayland-server-core.h>
 
+#include <cstdio>
 #include <memory>
 #include <optional>
 #include <set>
@@ -132,6 +133,8 @@ void applyActive(bool active)
 // from an idle callback, like applyActive.
 void showNotice(ff::Notice notice)
 {
+    std::fprintf(stderr, "[flashfilter-hook] notification: filtering %s\n",
+                 notice == ff::Notice::Stopped ? "stopped" : "resumed");
     if (notice == ff::Notice::Stopped) {
         HyprlandAPI::addNotification(g_state->handle,
                                      "FlashFilter stopped filtering your screen. It quit unexpectedly or stopped "
