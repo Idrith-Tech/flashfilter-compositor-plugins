@@ -87,7 +87,7 @@ built for the Hyprland you run.
 With hyprpm, which rebuilds it on `hyprpm update`:
 
 ```bash
-hyprpm add <this repository's URL>
+hyprpm add https://github.com/Idrith-Tech/flashfilter-compositor-plugins
 hyprpm enable flashfilter
 ```
 
