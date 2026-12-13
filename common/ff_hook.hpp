@@ -66,7 +66,7 @@ public:
     // readable, call `dispatch()`.
     int fd() const { return m_fd; }
 
-    // Drain pending messages (CONFIG/STATE) without blocking.
+    // Handle pending CONFIG/STATE messages without blocking.
     void dispatch();
 
     // Connected, handshake done, and the user has the filter on: the plugin
@@ -102,7 +102,7 @@ public:
     // filtered frame to copy. Same GL requirements as `processFrame`.
     FrameResult copyFilteredTo(const OutputInfo &output, unsigned targetFbo);
 
-    // Drop an output's buffers (output unplugged / disabled).
+    // Output unplugged or disabled.
     void removeOutput(const std::string &name);
 
     // Free all GL/EGL objects. Call with the compositor's context current,
@@ -139,7 +139,6 @@ private:
 // Stable 64-bit id for a connector name (FNV-1a), shared with the server.
 uint64_t outputId(const std::string &name);
 
-// CLOCK_MONOTONIC now, in ns.
 uint64_t monotonicNs();
 
 } // namespace ff

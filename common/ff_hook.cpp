@@ -36,7 +36,6 @@ namespace ff {
 
 namespace {
 
-// Minimum gap between reconnect attempts while flashfilter is not running.
 constexpr uint64_t kReconnectIntervalNs = 1'000'000'000;
 // How long a frame waits for flashfilter before it counts as late. A healthy
 // filter answers well inside one refresh. Only the first late frame waits this
@@ -184,7 +183,6 @@ struct Buffer {
     uint32_t stride = 0;
 };
 
-// An owned file descriptor, closed on destruction or reassignment.
 struct OwnedFd {
     int fd = -1;
     OwnedFd() = default;
