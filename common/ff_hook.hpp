@@ -114,6 +114,7 @@ public:
 private:
     void disconnect(const char *why);
     void setActive(bool active);
+    void reportFailure(const std::string &name);
     void notice(Notice n);
     // `waitSeq` is the frame processFrame is blocking on (0 for none). A DONE
     // for it fills the out-params; a DONE for a frame that was late finishes
@@ -126,6 +127,7 @@ private:
     int m_fd = -1;
     bool m_configured = false;
     bool m_serverActive = false;
+    bool m_wantsFailures = false;
     bool m_lastReportedActive = false;
     uint64_t m_lastConnectAttemptNs = 0;
     uint64_t m_seq = 0;

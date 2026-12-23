@@ -45,6 +45,7 @@ enum ff_msg_type {
     FF_MSG_FRAME = 5,
     FF_MSG_DONE = 6,
     FF_MSG_STATE = 7,
+    FF_MSG_OUTPUT_FAILED = 8,
 };
 
 /* FRAME.flags */
@@ -61,6 +62,7 @@ enum ff_msg_type {
 /* CONFIG.flags and STATE.flags. These were padding before, always sent as 0,
  * so each bit is chosen so that 0 means the old behaviour or the default. */
 #define FF_STATE_LEAVE_CAPTURES 1u /* leave screen recordings/screenshots unfiltered */
+#define FF_CONFIG_WANTS_FAILURES 2u /* CONFIG only: the server understands OUTPUT_FAILED */
 
 struct ff_msg_header {
     uint32_t type; /* enum ff_msg_type */
@@ -106,6 +108,13 @@ struct ff_msg_output_remove {
     uint64_t output_id;
 };
 
+/* This output can't be filtered, and is shown as it is. An OUTPUT for it takes that back. */
+struct ff_msg_output_failed {
+    struct ff_msg_header hdr;
+    uint64_t output_id;
+    char name[FF_HOOK_NAME_LEN];
+};
+
 struct ff_msg_frame {
     struct ff_msg_header hdr;
     uint64_t output_id;
@@ -134,6 +143,7 @@ static_assert(sizeof(ff_msg_hello) == 56, "ff_msg_hello layout");
 static_assert(sizeof(ff_msg_config) == 24 + 8 * FF_HOOK_MAX_MODIFIERS, "ff_msg_config layout");
 static_assert(sizeof(ff_msg_output) == 88, "ff_msg_output layout");
 static_assert(sizeof(ff_msg_output_remove) == 16, "ff_msg_output_remove layout");
+static_assert(sizeof(ff_msg_output_failed) == 48, "ff_msg_output_failed layout");
 static_assert(sizeof(ff_msg_frame) == 40, "ff_msg_frame layout");
 static_assert(sizeof(ff_msg_done) == 32, "ff_msg_done layout");
 static_assert(sizeof(ff_msg_state) == 16, "ff_msg_state layout");

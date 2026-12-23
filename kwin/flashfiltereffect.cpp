@@ -50,6 +50,11 @@ FlashFilterEffect::FlashFilterEffect()
         });
     };
 
+    connect(effects, &EffectsHandler::screenRemoved, this, [this](auto *screen) {
+        if (effects->makeOpenGLContextCurrent()) {
+            m_client.removeOutput(screen->name().toStdString());
+        }
+    });
     connect(&m_reconnectTimer, &QTimer::timeout, this, &FlashFilterEffect::tick);
     m_reconnectTimer.start(kReconnectInterval);
     tick();

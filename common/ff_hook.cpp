@@ -220,6 +220,7 @@ struct OutputState {
     Buffer out;
     bool announced = false; // OUTPUT sent for the current buffers
     bool broken = false;    // a GL error on this output: pass it through until resized
+    bool failureReported = false; // flashfilter has been told so
     bool hasFiltered = false; // `out` holds a filtered frame
     // A frame flashfilter didn't answer in time (0 for none), and since when.
     uint64_t lateSeq = 0;
@@ -703,6 +704,7 @@ void HookClient::disconnect(const char *why)
     // The server forgets our buffers with the connection; announce again later.
     for (auto &[name, o] : m_impl->outputs) {
         o.announced = false;
+        o.failureReported = false;
         o.lateSeq = 0;
         o.lateFence.reset(-1);
     }
@@ -766,6 +768,7 @@ bool HookClient::handleMessage(const uint8_t *buf, size_t len, int *fds, int nfd
             return false;
         }
         m_impl->serverModifiers.assign(cfg.modifiers, cfg.modifiers + std::min(cfg.n_modifiers, FF_HOOK_MAX_MODIFIERS));
+        m_wantsFailures = (cfg.flags & FF_CONFIG_WANTS_FAILURES) != 0;
         m_configured = true;
         m_serverActive = cfg.active != 0;
         m_leaveCaptures = (cfg.flags & FF_STATE_LEAVE_CAPTURES) != 0;
@@ -855,6 +858,19 @@ void HookClient::dispatch()
 
 static bool copyOut(HookClient::Impl &d, const OutputInfo &info, OutputState &o, unsigned targetFbo);
 
+void HookClient::reportFailure(const std::string &name)
+{
+    OutputState &o = m_impl->outputs[name];
+    if (!m_wantsFailures || o.failureReported) {
+        return;
+    }
+    ff_msg_output_failed msg{};
+    msg.hdr = {FF_MSG_OUTPUT_FAILED, sizeof(msg)};
+    msg.output_id = outputId(name);
+    std::snprintf(msg.name, sizeof(msg.name), "%s", name.c_str());
+    o.failureReported = sendMessage(m_fd, &msg, sizeof(msg), nullptr, 0);
+}
+
 FrameResult HookClient::processFrame(const OutputInfo &info, unsigned targetFbo, uint64_t presentTimeNs,
                                      bool *wantsRepaint)
 {
@@ -871,7 +887,9 @@ FrameResult HookClient::processFrame(const OutputInfo &info, unsigned targetFbo,
     if (o.width != info.width || o.height != info.height || !o.in.bo) {
         d.destroyBuffer(o.in, o.glContext == eglGetCurrentContext());
         d.destroyBuffer(o.out, o.glContext == eglGetCurrentContext());
+        const bool reported = o.failureReported && o.width == info.width && o.height == info.height;
         o = OutputState{};
+        o.failureReported = reported;
         o.id = outputId(info.name);
         o.width = info.width;
         o.height = info.height;
@@ -886,10 +904,12 @@ FrameResult HookClient::processFrame(const OutputInfo &info, unsigned targetFbo,
         }
     }
     if (o.broken) {
+        reportFailure(info.name);
         return FrameResult::Passthrough;
     }
     if (!d.ensureGl(o)) {
         o.broken = true;
+        reportFailure(info.name);
         return FrameResult::Passthrough;
     }
 
@@ -915,6 +935,7 @@ FrameResult HookClient::processFrame(const OutputInfo &info, unsigned targetFbo,
             return FrameResult::Passthrough;
         }
         o.announced = true;
+        o.failureReported = false;
         logf("output %s: %dx%d, modifier 0x%llx", info.name.c_str(), o.width, o.height,
              static_cast<unsigned long long>(o.modifier));
     }
