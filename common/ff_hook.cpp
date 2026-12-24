@@ -705,6 +705,7 @@ void HookClient::disconnect(const char *why)
     for (auto &[name, o] : m_impl->outputs) {
         o.announced = false;
         o.failureReported = false;
+        o.hasFiltered = false; // what `out` holds is from before
         o.lateSeq = 0;
         o.lateFence.reset(-1);
     }
@@ -783,6 +784,12 @@ bool HookClient::handleMessage(const uint8_t *buf, size_t len, int *fds, int nfd
         ff_msg_state st;
         std::memcpy(&st, buf, sizeof(st));
         m_serverActive = st.active != 0;
+        if (!m_serverActive) {
+            // Out of date by the time it's turned on again.
+            for (auto &[name, o] : m_impl->outputs) {
+                o.hasFiltered = false;
+            }
+        }
         m_leaveCaptures = (st.flags & FF_STATE_LEAVE_CAPTURES) != 0;
         // Still on: flashfilter's settings changed, so the screen has to be drawn again
         // even if nothing on it moves.
@@ -819,8 +826,8 @@ bool HookClient::handleMessage(const uint8_t *buf, size_t len, int *fds, int nfd
         for (auto &[name, o] : m_impl->outputs) {
             if (o.id == done.output_id && o.lateSeq != 0 && o.lateSeq == done.seq) {
                 o.lateSeq = 0;
-                if (done.status == FF_DONE_FILTERED) {
-                    o.hasFiltered = true;
+                o.hasFiltered = m_serverActive && done.status == FF_DONE_FILTERED;
+                if (o.hasFiltered) {
                     if ((done.flags & FF_DONE_HAS_RELEASE_FENCE) && nfds > 0) {
                         o.lateFence.reset(fds[0]);
                         fds[0] = -1;
@@ -965,7 +972,7 @@ FrameResult HookClient::processFrame(const OutputInfo &info, unsigned targetFbo,
             if (wantsRepaint) {
                 *wantsRepaint = true;
             }
-            return copyOut(*m_impl, info, o, targetFbo) ? FrameResult::Filtered : FrameResult::Passthrough;
+            return o.hasFiltered && copyOut(*m_impl, info, o, targetFbo) ? FrameResult::Filtered : FrameResult::Passthrough;
         }
         // It caught up: filter this frame as usual.
     }
@@ -1076,10 +1083,11 @@ FrameResult HookClient::processFrame(const OutputInfo &info, unsigned targetFbo,
         if (wantsRepaint) {
             *wantsRepaint = (flags & FF_DONE_REPAINT) != 0;
         }
+        // Unless the filter was turned off while we waited.
+        o.hasFiltered = m_serverActive && status == FF_DONE_FILTERED;
         if (status != FF_DONE_FILTERED) {
             return FrameResult::Passthrough;
         }
-        o.hasFiltered = true;
     }
 
     // 4. `out` -> the framebuffer the compositor presents.
