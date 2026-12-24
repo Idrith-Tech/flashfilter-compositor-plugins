@@ -74,7 +74,8 @@ public:
     bool active() const;
 
     // Fired on the render thread whenever `active()` flips, so the plugin can
-    // (un)block direct scanout and schedule a full repaint.
+    // (un)block direct scanout and schedule a full repaint. Also fired with `true`
+    // again when flashfilter's settings change, for the repaint alone.
     std::function<void(bool)> onActiveChanged;
 
     // Fired when filtering stops unexpectedly and when it comes back. Not

@@ -18,7 +18,8 @@
  *   C->S OUTPUT  (per output, on first frame or resize: two dmabufs, in + out)
  *   C->S FRAME   (the composited frame is in `in`; optional acquire fence fd)
  *   S->C DONE    (the filtered frame is in `out`, or PASSTHROUGH)
- *   S->C STATE   (filter toggled on/off at any time)
+ *   S->C STATE   (filter toggled on/off at any time; sent again while on, it asks
+ *                 for a repaint because the settings changed)
  *   C->S OUTPUT_REMOVE
  *
  * Buffers are shared once per output and reused every frame, so the per-frame

@@ -784,6 +784,11 @@ bool HookClient::handleMessage(const uint8_t *buf, size_t len, int *fds, int nfd
         std::memcpy(&st, buf, sizeof(st));
         m_serverActive = st.active != 0;
         m_leaveCaptures = (st.flags & FF_STATE_LEAVE_CAPTURES) != 0;
+        // Still on: flashfilter's settings changed, so the screen has to be drawn again
+        // even if nothing on it moves.
+        if (active() && m_lastReportedActive && onActiveChanged) {
+            onActiveChanged(true);
+        }
         setActive(m_serverActive);
         return true;
     }
